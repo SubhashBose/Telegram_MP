@@ -1,0 +1,26 @@
+name: Supported versions
+# Lists the Telegram versions the patches support and the version a build would use.
+# The table is in the run's summary.
+on:
+  workflow_dispatch:
+    inputs:
+      patches_tag:
+        description: 'Patches release tag, e.g. v1.20.0-dev1 (empty = latest release)'
+        required: false
+        default: ''
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '21'
+      - name: List supported versions
+        env:
+          patches_tag: ${{ inputs.patches_tag }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash patch.sh --list-versions

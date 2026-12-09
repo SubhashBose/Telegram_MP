@@ -1,0 +1,10 @@
+*.jar
+*.apk
+*.apkm
+*.apks
+*.xapk
+*.mpp
+*.part
+*.keystore
+morphe-data/
+.DS_Store

@@ -1,0 +1,189 @@
+name: Build
+# Patches Telegram (telegram.org version) with Morphe CLI and the patches bundle that
+# patch.sh uses (rahul9999xda/morphe-patches).
+#
+# Daily: if the latest patches release supports a higher Telegram version than the newest
+# release of this repo (and that version is in the stock APK repo), it builds it and publishes
+# a release tagged v<Telegram version> with the APK as telegram.apk.
+# Run by hand: builds with the inputs, and publishes the release only with "release" ticked.
+on:
+  schedule:
+    - cron: '17 3 * * *'  # daily, 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      apk_version:
+        description: 'Telegram version (empty = newest one the patches support)'
+        required: false
+        default: ''
+      patches_tag:
+        description: 'Patches release tag, e.g. v1.20.0-dev1 (empty = latest release)'
+        required: false
+        default: ''
+      package_name:
+        description: 'Package name of the patched app (org.telegram.messenger.web = unchanged)'
+        required: false
+        default: 'org.telegram.messenger'
+      additional_args:
+        description: "Extra Morphe arguments, e.g. -d 'Unlock Premium'"
+        required: false
+        default: ''
+      force:
+        description: 'Patch even if the version is not supported by the patches'
+        type: boolean
+        default: false
+      release:
+        description: 'Publish the patched APK as release v<version> (replaces the APK of an existing one)'
+        type: boolean
+        default: false
+
+concurrency: build
+
+env:
+  # Off by default in the bundle. They let Firebase (push notifications) accept the re-signed app:
+  # "Provide Original app certificate" reads Telegram's certificate from the stock APK, and
+  # "Fix Firebase after re-signing" makes the app (and Firebase in it) see that certificate.
+  TG_ENABLED: >-
+    -e 'Fix Firebase after re-signing'
+    -e 'Provide Original app certificate'
+
+jobs:
+  check:
+    # daily run only: is there a higher supported Telegram version than the newest release?
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.compare.outputs.build }}
+      version: ${{ steps.list.outputs.build_version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '21'
+      - name: Supported versions
+        id: list
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash patch.sh --list-versions
+      - name: Compare with the newest release
+        id: compare
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          NEW: ${{ steps.list.outputs.build_version }}
+          PATCHES: ${{ steps.list.outputs.patches_tag }}
+        run: |
+          # the highest v<version> release tag of this repo
+          released=$(curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -r '.[].tag_name' | sed -n 's/^v\([0-9][0-9.]*\)$/\1/p' | sort -V | tail -n1)
+          echo "patches $PATCHES: Telegram ${NEW:-none}; newest release: ${released:-none}"
+          if [ -z "$NEW" ]; then
+            build=false
+          elif [ -z "$released" ]; then
+            build=true
+          elif [ "$NEW" != "$released" ] && [ "$(printf '%s\n' "$NEW" "$released" | sort -V | tail -n1)" = "$NEW" ]; then
+            build=true
+          else
+            build=false
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          if [ "$build" = true ]; then
+            echo "Building Telegram $NEW (patches $PATCHES), newest release is ${released:-none}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Nothing to build: patches $PATCHES give Telegram ${NEW:-none}, newest release is ${released:-none}" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  build:
+    needs: check
+    # runs by hand, or daily when check found a higher version (check is skipped when run by hand)
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.check.outputs.build == 'true') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # for the release
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '21'
+      - name: Get keystore file
+        env:
+          MORPHE_KEYSTORE: ${{ secrets.MORPHE_KEYSTORE }}
+        run: |
+          if [ -n "$MORPHE_KEYSTORE" ]; then
+            printf '%s' "$MORPHE_KEYSTORE" | base64 -d - > morphe.keystore
+          fi
+      - name: Build Telegram
+        id: build
+        env:
+          apk_version: ${{ inputs.apk_version || needs.check.outputs.version }}
+          patches_tag: ${{ inputs.patches_tag }}
+          force: ${{ inputs.force && '1' || '0' }}
+          PACKAGE_NAME: ${{ inputs.package_name || 'org.telegram.messenger' }}
+          INPUT_ARGS: ${{ inputs.additional_args }}
+          # the alias and password of the key in MORPHE_KEYSTORE (repository variable and
+          # secret); the defaults are those of the revanced-creator keystore
+          KEYSTORE_ALIAS: ${{ vars.KEYSTORE_ALIAS || 'alias' }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || 'ReVanced' }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          [ "$PACKAGE_NAME" = org.telegram.messenger.web ] || export package_name="$PACKAGE_NAME"
+          additional_args="$TG_ENABLED $INPUT_ARGS"
+          # Morphe aborts if this keystore cannot be opened (wrong alias/password/format),
+          # so a successful build with it means the apk is signed with it.
+          if [ -f morphe.keystore ]; then
+            echo "Signing with the keystore from the MORPHE_KEYSTORE secret"
+            additional_args="--keystore=morphe.keystore --keystore-entry-alias='$KEYSTORE_ALIAS' --keystore-entry-password='$KEYSTORE_PASSWORD' $additional_args"
+          else
+            echo "::warning::MORPHE_KEYSTORE secret is not set: the apk is signed with a new random key and cannot update earlier installs"
+          fi
+          export additional_args
+          bash patch.sh
+      - name: Show signing certificate
+        id: cert
+        env:
+          # optional repository variable: the expected certificate SHA-256, fails the build on mismatch
+          EXPECTED_CERT_SHA256: ${{ vars.EXPECTED_CERT_SHA256 }}
+          APK: ${{ steps.build.outputs.output_apk }}
+        run: |
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n1)apksigner"
+          expected=$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ': ' | tr 'A-F' 'a-f')
+          "$apksigner" verify --print-certs "$APK" | tee cert.txt
+          sha=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' cert.txt)
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          {
+            echo "## $APK"
+            echo
+            echo "- Telegram ${{ steps.build.outputs.apk_version }} (telegram.org version), package \`${{ steps.build.outputs.package }}\`"
+            echo "- Patches: rahul9999xda/morphe-patches ${{ steps.build.outputs.patches_tag }}"
+            echo "- Morphe CLI: ${{ steps.build.outputs.cli_tag }}"
+            echo "- Signing certificate SHA-256: \`$sha\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$expected" ] && [ "$sha" != "$expected" ]; then
+            echo "::error::$APK is signed with $sha, expected $expected"
+            exit 1
+          fi
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: morphe-telegram
+          path: ${{ steps.build.outputs.output_apk }}
+          if-no-files-found: error
+      - name: Prepare release
+        if: github.event_name == 'schedule' || inputs.release
+        run: cp "${{ steps.build.outputs.output_apk }}" telegram.apk
+      - name: Release
+        if: github.event_name == 'schedule' || inputs.release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.build.outputs.apk_version }}
+          name: Telegram ${{ steps.build.outputs.apk_version }}
+          body: |
+            Telegram ${{ steps.build.outputs.apk_version }} (telegram.org version), installs as `${{ steps.build.outputs.package }}`.
+
+            - Patches: rahul9999xda/morphe-patches ${{ steps.build.outputs.patches_tag }}
+            - Morphe CLI: ${{ steps.build.outputs.cli_tag }}
+            - Signing certificate SHA-256: `${{ steps.cert.outputs.sha256 }}`
+          files: telegram.apk

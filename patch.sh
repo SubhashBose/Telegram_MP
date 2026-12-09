@@ -1,0 +1,300 @@
+#!/usr/bin/env bash
+#-------------------------------------------------------------------#
+#  telegram-morphe: patch Telegram with Morphe CLI + Morphe patches  #
+#-------------------------------------------------------------------#
+#  deps: bash, curl, jq, java (21+); javac for package_name         #
+#-------------------------------------------------------------------#
+#
+# Patches the telegram.org version of Telegram (org.telegram.messenger.web). The stock
+# APKs come from a GitHub repo that has one release per Telegram version, tagged
+# v<version>, with the APK as an asset (SubhashBose/TelegramVersionReleases).
+#
+# Settings (all optional, pass as environment variables):
+#
+#   apk_version       Telegram version to patch. Default: the newest version that is both
+#                     supported by the patches and released in apk_repo.
+#   apk_filename      local stock APK (.apk/.apkm/.xapk/.apks): skips the download and
+#                     the version lookup.
+#   apk_repo          GitHub repo with the stock APKs, one release per version tagged
+#                     v<version>. Default: SubhashBose/TelegramVersionReleases
+#   app_package       package of the app to patch. Default: org.telegram.messenger.web
+#   patches_repo      GitHub repo with the .mpp patches bundle, or a local .mpp file.
+#                     Default: rahul9999xda/morphe-patches
+#   patches_tag       release tag of patches_repo to use (e.g. a dev release).
+#                     Default: latest release
+#   cli_tag           release tag of MorpheApp/morphe-desktop to use. Default: latest release
+#   force             1 = patch even if apk_version is not supported by the patches
+#                     (without apk_version: the newest release in apk_repo)
+#   output_apk        output file name. Default: morphe-telegram-<version>.apk
+#   additional_args   extra Morphe CLI "patch" arguments, e.g. "-d 'Unlock Premium'"
+#   package_name      package name the patched app installs as, e.g. org.telegram.messenger,
+#                     set by the "Change package name" patch in custom-patches/ (needs a JDK
+#                     to build it). Default: unchanged (org.telegram.messenger.web)
+#   GITHUB_TOKEN      optional, avoids GitHub API rate limits
+#   MORPHE_DATA_DIR   Morphe data folder (keystore, temp files). Default: ./morphe-data
+#
+# List the Telegram versions the patches support instead of patching:
+#
+#   ./patch.sh --list-versions
+#
+# With GITHUB_STEP_SUMMARY set (GitHub Actions), it also writes a table to the job summary, and
+# with GITHUB_OUTPUT set the step outputs build_version (the version a build would patch) and
+# patches_tag.
+
+set -eo pipefail
+
+RED='\033[0;31m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m'
+
+out() { printf '%b\n' "$*"; }
+die() { out "${RED}$*${NC}" >&2; exit 1; }
+
+need() { command -v "$1" >/dev/null || die "$1 is required, exiting!"; }
+
+gh_api() {
+    curl -fsSL --retry 3 \
+        -H 'Accept: application/vnd.github+json' \
+        ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} \
+        "https://api.github.com/$1"
+}
+
+download() { # <url> <file>
+    out "${BLUE}downloading $2${NC}"
+    local progress=-sS
+    [ -t 2 ] && progress=--progress-bar
+    curl -fL --retry 3 "$progress" -o "$2.part" "$1" && mv "$2.part" "$2"
+}
+
+# release_asset <repo> <tag|""> <jq regex>  ->  prints "<tag> <asset name> <download url>"
+release_asset() {
+    local path="releases/latest"
+    [ -n "$2" ] && path="releases/tags/$2"
+    gh_api "repos/$1/$path" | jq -r --arg re "$3" \
+        '. as $r | [.assets[] | select(.name | test($re))][0] | select(. != null) | "\($r.tag_name) \(.name) \(.browser_download_url)"'
+}
+
+morphe() { java -jar "$cli_file" "$@"; }
+
+setup() {
+    : "${apk_repo:=SubhashBose/TelegramVersionReleases}"
+    : "${app_package:=org.telegram.messenger.web}"
+    : "${patches_repo:=rahul9999xda/morphe-patches}"
+    : "${force:=0}"
+    : "${MORPHE_DATA_DIR:=$PWD/morphe-data}"
+    export MORPHE_DATA_DIR
+
+    need curl
+    need jq
+    need java
+    java_major=$(java -version 2>&1 | awk -F'"' '/version/ {split($2, v, "."); print (v[1] == 1 ? v[2] : v[1]); exit}')
+    [ "${java_major:-0}" -ge 21 ] || die "java 21 or newer is required, found ${java_major:-none}, exiting!"
+    out "${YELLOW}java version $java_major found${NC}"
+
+    ## Morphe CLI
+    read -r cli_tag cli_name cli_url < <(release_asset MorpheApp/morphe-desktop "$cli_tag" '-all\.jar$') ||
+        die "getting Morphe CLI release info failed, exiting!"
+    [ -n "$cli_url" ] || die "no Morphe CLI jar found in MorpheApp/morphe-desktop ${cli_tag:-latest}, exiting!"
+    cli_file=$cli_name
+    [ -f "$cli_file" ] || download "$cli_url" "$cli_file"
+    out "${YELLOW}morphe cli     : $cli_tag ($cli_file)${NC}"
+
+    ## patches bundle
+    if [ -f "$patches_repo" ]; then
+        patches_file=$patches_repo
+        patches_tag=local
+    else
+        local name url
+        read -r patches_tag name url < <(release_asset "$patches_repo" "$patches_tag" '\.mpp$') ||
+            die "getting patches release info from $patches_repo failed, exiting!"
+        [ -n "$url" ] || die "no .mpp file found in $patches_repo ${patches_tag:-latest}, exiting!"
+        patches_file="${patches_repo//\//_}-${patches_tag}.mpp"
+        [ -f "$patches_file" ] || download "$url" "$patches_file"
+    fi
+    out "${YELLOW}patches        : $patches_repo $patches_tag ($patches_file)${NC}"
+}
+
+# supported_versions: "<version> <number of patches>" lines for $app_package, best first:
+# most patches, then newest. Morphe prints "\t<version> [versionCodes: ...] (<n> patches)",
+# the versionCodes part only for some bundles.
+supported_versions() {
+    morphe list-versions --patches "$patches_file" -f "$app_package" 2>&1 |
+        awk '/^\t[0-9]/ { n = $0; sub(/.*\(/, "", n); sub(/ patch.*/, "", n); print $1, n }' |
+        sort -k2,2nr -k1,1Vr
+}
+
+# stock_apk <version|"">: "<version> <name> <url>" of the stock APK in $apk_repo
+# (release v<version>, or the latest release); fails if there is none
+stock_apk() {
+    local tag name url
+    read -r tag name url < <(release_asset "$apk_repo" "${1:+v$1}" '\.(apk|apkm|xapk|apks)$' 2>/dev/null) &&
+        [ -n "$url" ] && echo "${tag#v} $name $url"
+}
+
+# Morphe silently ignores unknown patch names in -e/-d, so check them here:
+# a renamed patch would otherwise quietly stay enabled (or disabled).
+check_patch_names() {
+    local names arg next="" bad=()
+    names=$(morphe list-patches --patches "$patches_file" -f "$app_package" 2>&1 | sed -n 's/^Name: //p')
+    for arg in "${extra_args[@]}"; do
+        if [ -n "$next" ]; then
+            next=""
+            grep -qxF -- "$arg" <<<"$names" || bad+=("$arg")
+            continue
+        fi
+        case "$arg" in
+            -e | -d | --enable | --disable) next=1 ;;
+            --enable=* | --disable=*) grep -qxF -- "${arg#*=}" <<<"$names" || bad+=("${arg#*=}") ;;
+        esac
+    done
+    if [ "${#bad[@]}" -gt 0 ]; then
+        out "${RED}these patches are not in $patches_repo $patches_tag:${NC}"
+        printf '  %s\n' "${bad[@]}" >&2
+        die "fix the -e/-d names in additional_args (see: java -jar $cli_file list-patches --patches $patches_file -f $app_package), exiting!"
+    fi
+}
+
+list_versions() {
+    local v n list="" use="" line
+    setup
+    out "${YELLOW}$app_package, $patches_repo $patches_tag:${NC}"
+    while read -r v n; do
+        [ -n "$v" ] || continue
+        list+="${list:+, }$v ($n)"
+        if stock_apk "$v" >/dev/null; then
+            out "    $v  ($n patches)  released in $apk_repo"
+            [ -n "$use" ] || use=$v
+        else
+            out "    $v  ($n patches)"
+        fi
+    done < <(supported_versions)
+    [ -n "$list" ] || { list="none"; out "    no supported versions"; }
+    if [ -n "$use" ]; then
+        line=$use
+    elif [ "$list" = none ]; then
+        line="-"
+    else
+        line="none: no release v${list%% *} in $apk_repo"
+    fi
+    out "    build uses: $line"
+    latest=$(stock_apk "" | cut -d' ' -f1) || latest="?"
+    out "    newest Telegram in $apk_repo: $latest"
+    if [ -n "$GITHUB_OUTPUT" ]; then
+        # the version a build would patch (empty if none), for the daily check in build.yml
+        { echo "build_version=$use"; echo "patches_tag=$patches_tag"; } >> "$GITHUB_OUTPUT"
+    fi
+    if [ -n "$GITHUB_STEP_SUMMARY" ]; then
+        {
+            echo "## Supported Telegram versions"
+            echo
+            echo "Morphe CLI $cli_tag, stock APKs from \`$apk_repo\` (newest: $latest)."
+            echo
+            echo "| Package | Patches | Supported versions (best first, number of patches) | Version a build uses |"
+            echo "|---|---|---|---|"
+            echo "| $app_package | $patches_repo $patches_tag | $list | $line |"
+        } >> "$GITHUB_STEP_SUMMARY"
+    fi
+}
+
+main() {
+    if [ "$1" = --list-versions ]; then
+        list_versions
+        return
+    fi
+    [ $# -eq 0 ] || die "unknown argument '$1' (settings are environment variables, see the top of patch.sh), exiting!"
+
+    setup
+
+    ## stock apk
+    if [ -n "$apk_filename" ]; then
+        [ -f "$apk_filename" ] || die "$apk_filename does not exist, exiting!"
+        [ -n "$apk_version" ] || apk_version=$(basename "$apk_filename" | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)
+        [ -n "$apk_version" ] || apk_version=custom
+        out "${YELLOW}local apk      : $apk_filename${NC}"
+    else
+        # versions the patches support, best first
+        supported=()
+        while read -r v _; do supported+=("$v"); done < <(supported_versions)
+        [ "${#supported[@]}" -gt 0 ] || die "$patches_repo $patches_tag supports no version of $app_package, exiting!"
+        out "${YELLOW}supported      : ${supported[*]}${NC}"
+
+        if [ -z "$apk_version" ]; then
+            for v in "${supported[@]}"; do
+                if stock=$(stock_apk "$v"); then apk_version=$v; break; fi
+            done
+            if [ -z "$apk_version" ]; then
+                out "${RED}none of the supported versions (${supported[*]}) is released in https://github.com/$apk_repo/releases${NC}"
+                [ "$force" = 1 ] || die "run with force=1 to patch the newest release there anyway, exiting!"
+                stock=$(stock_apk "") || die "no release with an apk in $apk_repo, exiting!"
+                apk_version=${stock%% *}
+            fi
+        else
+            stock=$(stock_apk "$apk_version") ||
+                die "no release v$apk_version with an apk in https://github.com/$apk_repo/releases, exiting!"
+        fi
+
+        if ! printf '%s\n' "${supported[@]}" | grep -qxF "$apk_version"; then
+            [ "$force" = 1 ] || die "Telegram $apk_version is not supported by $patches_repo $patches_tag (supported: ${supported[*]}); set force=1 to patch anyway, exiting!"
+            out "${RED}Telegram $apk_version is not supported by the patches, patching anyway (force=1)${NC}"
+            force_args=(--force)
+        fi
+
+        read -r _ apk_filename apk_url <<<"$stock"
+        [ -f "$apk_filename" ] || download "$apk_url" "$apk_filename"
+    fi
+    out "${YELLOW}Telegram version to be patched : $apk_version${NC}"
+
+    : "${output_apk:=morphe-telegram-${apk_version}.apk}"
+
+    # additional_args is a shell-quoted string, e.g. "-d 'Unlock Premium' -e 'Some patch'"
+    eval "extra_args=($additional_args)"
+    check_patch_names
+
+    ## custom patches bundle (custom-patches/): "Change package name"
+    custom_args=()
+    if [ -n "$package_name" ]; then
+        out "${YELLOW}package name   : $package_name${NC}"
+        script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+        [ -x "$script_dir/custom-patches/build.sh" ] ||
+            die "custom-patches/build.sh not found next to patch.sh, needed for package_name, exiting!"
+        "$script_dir/custom-patches/build.sh" "$cli_file" custom-patches.mpp >/dev/null ||
+            die "building custom-patches failed, exiting!"
+        custom_args=(--patches custom-patches.mpp -e "Change package name" "-OpackageName=$package_name")
+    fi
+
+    out "${BLUE}patching started, it may take a while please be patient${NC}"
+    patch_log=$(mktemp)
+    # -e/-d/-O apply to the bundle given before them, so they go after its --patches
+    morphe patch \
+        --patches "$patches_file" \
+        "${force_args[@]}" \
+        "${extra_args[@]}" \
+        "${custom_args[@]}" \
+        --out "$output_apk" \
+        "$apk_filename" 2>&1 | tee "$patch_log"
+
+    [ -f "$output_apk" ] || die "patching failed, $output_apk was not created!"
+    # Morphe patches any apk, even a wrong one (with no patches), so check what it patched
+    apk_package=$(sed -n 's/.*Filtering patches for \([^ ]*\) v.*/\1/p' "$patch_log" | head -1)
+    applied=$(sed -n 's/.*Applying \([0-9]*\) patches.*/\1/p' "$patch_log" | head -1)
+    rm -f "$patch_log"
+    if [ -n "$apk_package" ] && [ "$apk_package" != "$app_package" ]; then
+        rm -f "$output_apk"
+        die "$apk_filename is $apk_package, not $app_package, exiting!"
+    fi
+    if [ "$applied" = 0 ]; then
+        rm -f "$output_apk"
+        die "no patch was applied to $apk_filename, exiting!"
+    fi
+    out "${BLUE}done: $output_apk${NC}"
+    if [ -n "$GITHUB_OUTPUT" ]; then
+        { echo "apk_version=$apk_version"; echo "output_apk=$output_apk"
+          echo "patches_tag=$patches_tag"; echo "cli_tag=$cli_tag"
+          echo "package=${package_name:-$app_package}"; } >> "$GITHUB_OUTPUT"
+    fi
+}
+
+main "$@"
+
+# vim: set sw=4 sts=4 ft=sh:
