@@ -155,7 +155,8 @@ jobs:
           # Morphe signs with the v2 scheme only (no v1 JAR signature), which Android 7+ (API 24)
           # accepts; without --min-sdk-version apksigner checks for Telegram's lower minSdk and fails
           "$apksigner" verify --min-sdk-version 24 --print-certs "$APK" | tee cert.txt
-          sha=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' cert.txt)
+          # "Signer #1 certificate SHA-256 digest: ..." or, with --min-sdk-version, "V2 Signer: certificate SHA-256 digest: ..."
+          sha=$(sed -n 's/^.*[Ss]igner[^:]*:\{0,1\} certificate SHA-256 digest: //p' cert.txt | head -n1)
           [ -n "$sha" ] || { echo "::error::apksigner did not verify $APK"; exit 1; }
           echo "sha256=$sha" >> "$GITHUB_OUTPUT"
           {
