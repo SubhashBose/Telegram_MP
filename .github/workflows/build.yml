@@ -5,7 +5,7 @@ name: Build
 # Daily: if the latest patches release supports a higher Telegram version than the newest
 # release of this repo (and that version is in the stock APK repo), it builds it and publishes
 # a release tagged v<Telegram version> with the APK as telegram.apk.
-# Run by hand: builds with the inputs, and publishes the release only with "release" ticked.
+# Run by hand: builds with the inputs, and publishes the release unless "release" is unticked.
 on:
   schedule:
     - cron: '17 3 * * *'  # daily, 03:17 UTC
@@ -34,7 +34,7 @@ on:
       release:
         description: 'Publish the patched APK as release v<version> (replaces the APK of an existing one)'
         type: boolean
-        default: false
+        default: true
 
 concurrency: build
 
@@ -152,8 +152,11 @@ jobs:
         run: |
           apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n1)apksigner"
           expected=$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ': ' | tr 'A-F' 'a-f')
-          "$apksigner" verify --print-certs "$APK" | tee cert.txt
+          # Morphe signs with the v2 scheme only (no v1 JAR signature), which Android 7+ (API 24)
+          # accepts; without --min-sdk-version apksigner checks for Telegram's lower minSdk and fails
+          "$apksigner" verify --min-sdk-version 24 --print-certs "$APK" | tee cert.txt
           sha=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' cert.txt)
+          [ -n "$sha" ] || { echo "::error::apksigner did not verify $APK"; exit 1; }
           echo "sha256=$sha" >> "$GITHUB_OUTPUT"
           {
             echo "## $APK"

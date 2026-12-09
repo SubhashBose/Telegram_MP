@@ -15,7 +15,7 @@ Builds a patched **Telegram** with [Morphe](https://morphe.software) CLI and the
 
 | Workflow | What it does |
 |---|---|
-| **Build** (`build.yml`) | **Daily** (03:17 UTC): if the latest patches release supports a higher Telegram version than this repo's newest `v<version>` release, builds it and publishes release **`v<Telegram version>`** with the APK as **`telegram.apk`**. Otherwise does nothing. **By hand**: builds with the inputs (Telegram version, patches tag such as a `-dev` release, package name with default `org.telegram.messenger`, extra Morphe arguments, force), uploads the APK as the `morphe-telegram` artifact, and with **release** ticked publishes it the same way (an existing release of that version gets the new APK). The run summary shows the versions and the signing certificate. |
+| **Build** (`build.yml`) | **Daily** (03:17 UTC): if the latest patches release supports a higher Telegram version than this repo's newest `v<version>` release, builds it and publishes release **`v<Telegram version>`** with the APK as **`telegram.apk`**. Otherwise does nothing. **By hand**: builds with the inputs (Telegram version, patches tag such as a `-dev` release, package name with default `org.telegram.messenger`, extra Morphe arguments, force), uploads the APK as the `morphe-telegram` artifact, and publishes it the same way unless **release** is unticked (an existing release of that version gets the new APK). The run summary shows the versions and the signing certificate. |
 | **Supported versions** (`versions.yml`) | Lists the Telegram versions the patches support and the version a build would use, in the run summary. |
 
 The daily check only follows stable patches releases (not `-dev` ones), and only Telegram versions
