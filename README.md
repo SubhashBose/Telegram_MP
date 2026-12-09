@@ -65,17 +65,22 @@ Anti-delete messages, Anti-disappearing media, Anti-screenshot notification, Byp
 Bypass content restrictions, Bypass integrity check, Disable auto-update, Download speed boost,
 Hide Stories read status, Hide typing indicator, Morphe Settings, Remove ads, Unlock Premium, Voice to music.
 
-Off by default: Disable telemetry and analytics, Disable channel switching (a no-op for now).
-Turn one on with `additional_args`, e.g. `-e 'Disable telemetry and analytics'`.
+Off by default, and off in our builds: Disable channel switching (a no-op for now), Spoof app signature
+and Spoof install source (the Firebase fix below already makes the app see its original certificate).
 
-The Build workflow also turns on two patches that are off by default in the bundle (`TG_ENABLED` in
-[build.yml](.github/workflows/build.yml)), so that Firebase push notifications accept the re-signed app:
+The Build workflow turns on three patches that are off by default in the bundle (`TG_ENABLED` in
+[build.yml](.github/workflows/build.yml)):
+
+- **Disable telemetry and analytics** turns off Firebase Analytics and Crashlytics and Telegram's own
+  usage logging (not push notifications).
+
+The other two make Firebase push notifications accept the re-signed app:
 
 - **Provide Original app certificate** reads Telegram's signing certificate from the stock APK.
 - **Fix Firebase after re-signing** makes the app, and Firebase in it, see that certificate as its own.
   With a changed package name it works for the new name (see [Package name](#package-name)).
 
-Locally: `additional_args="-e 'Fix Firebase after re-signing' -e 'Provide Original app certificate'" ./patch.sh`.
+Locally: `additional_args="-e 'Fix Firebase after re-signing' -e 'Provide Original app certificate' -e 'Disable telemetry and analytics'" ./patch.sh`.
 
 The patched app has a **Morphe Settings** screen in Telegram's settings.
 

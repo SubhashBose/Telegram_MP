@@ -39,12 +39,14 @@ on:
 concurrency: build
 
 env:
-  # Off by default in the bundle. They let Firebase (push notifications) accept the re-signed app:
+  # Off by default in the bundle, turned on here.
+  # The Firebase ones let Firebase (push notifications) accept the re-signed app:
   # "Provide Original app certificate" reads Telegram's certificate from the stock APK, and
   # "Fix Firebase after re-signing" makes the app (and Firebase in it) see that certificate.
   TG_ENABLED: >-
     -e 'Fix Firebase after re-signing'
     -e 'Provide Original app certificate'
+    -e 'Disable telemetry and analytics'
 
 jobs:
   check:
