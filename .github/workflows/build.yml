@@ -189,7 +189,7 @@ jobs:
           body: |
             Telegram ${{ steps.build.outputs.apk_version }} (telegram.org version), installs as `${{ steps.build.outputs.package }}`.
 
-            - Patches: rahul9999xda/morphe-patches ${{ steps.build.outputs.patches_tag }}
-            - Morphe CLI: ${{ steps.build.outputs.cli_tag }}
-            - Signing certificate SHA-256: `${{ steps.cert.outputs.sha256 }}`
+#            - Patches: rahul9999xda/morphe-patches ${{ steps.build.outputs.patches_tag }}
+#            - Morphe CLI: ${{ steps.build.outputs.cli_tag }}
+#            - Signing certificate SHA-256: `${{ steps.cert.outputs.sha256 }}`
           files: telegram.apk
