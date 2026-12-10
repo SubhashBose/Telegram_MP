@@ -1,6 +1,6 @@
 name: Build
 # Patches Telegram (telegram.org version) with Morphe CLI and the patches bundle that
-# patch.sh uses (rahul9999xda/morphe-patches).
+# patch.sh uses (SysAdminDoc/HushTelegram).
 #
 # Daily: if the latest patches release supports a higher Telegram version than the newest
 # release of this repo (and that version is in the stock APK repo), it builds it and publishes
@@ -16,7 +16,7 @@ on:
         required: false
         default: ''
       patches_tag:
-        description: 'Patches release tag, e.g. v1.20.0-dev1 (empty = latest release)'
+        description: 'Patches release tag, e.g. v0.0.28 (empty = latest release)'
         required: false
         default: ''
       package_name:
@@ -24,7 +24,7 @@ on:
         required: false
         default: 'org.telegram.messenger'
       additional_args:
-        description: "Extra Morphe arguments, e.g. -d 'Unlock Premium'"
+        description: "Extra Morphe arguments, e.g. -d 'Hide Stories' or -e 'AMOLED black'"
         required: false
         default: ''
       force:
@@ -37,16 +37,6 @@ on:
         default: true
 
 concurrency: build
-
-env:
-  # Off by default in the bundle, turned on here.
-  # The Firebase ones let Firebase (push notifications) accept the re-signed app:
-  # "Provide Original app certificate" reads Telegram's certificate from the stock APK, and
-  # "Fix Firebase after re-signing" makes the app (and Firebase in it) see that certificate.
-  TG_ENABLED: >-
-    -e 'Fix Firebase after re-signing'
-    -e 'Provide Original app certificate'
-    -e 'Disable telemetry and analytics'
 
 jobs:
   check:
@@ -132,7 +122,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           [ "$PACKAGE_NAME" = org.telegram.messenger.web ] || export package_name="$PACKAGE_NAME"
-          additional_args="$TG_ENABLED $INPUT_ARGS"
+          additional_args="$INPUT_ARGS"
           # Morphe aborts if this keystore cannot be opened (wrong alias/password/format),
           # so a successful build with it means the apk is signed with it.
           if [ -f morphe.keystore ]; then
@@ -163,7 +153,7 @@ jobs:
             echo "## $APK"
             echo
             echo "- Telegram ${{ steps.build.outputs.apk_version }} (telegram.org version), package \`${{ steps.build.outputs.package }}\`"
-            echo "- Patches: rahul9999xda/morphe-patches ${{ steps.build.outputs.patches_tag }}"
+            echo "- Patches: SysAdminDoc/HushTelegram ${{ steps.build.outputs.patches_tag }}"
             echo "- Morphe CLI: ${{ steps.build.outputs.cli_tag }}"
             echo "- Signing certificate SHA-256: \`$sha\`"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -189,7 +179,7 @@ jobs:
           body: |
             Telegram ${{ steps.build.outputs.apk_version }} (telegram.org version), installs as `${{ steps.build.outputs.package }}`.
 
-#            - Patches: rahul9999xda/morphe-patches ${{ steps.build.outputs.patches_tag }}
+#            - Patches: SysAdminDoc/HushTelegram ${{ steps.build.outputs.patches_tag }}
 #            - Morphe CLI: ${{ steps.build.outputs.cli_tag }}
 #            - Signing certificate SHA-256: `${{ steps.cert.outputs.sha256 }}`
           files: telegram.apk

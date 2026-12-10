@@ -1,7 +1,7 @@
 # telegram-morphe
 
 Builds a patched **Telegram** with [Morphe](https://morphe.software) CLI and the
-[rahul9999xda/morphe-patches](https://github.com/rahul9999xda/morphe-patches) bundle, in GitHub Actions or locally.
+[SysAdminDoc/HushTelegram](https://github.com/SysAdminDoc/HushTelegram) patches bundle, in GitHub Actions or locally.
 
 - App: the telegram.org version of Telegram (`org.telegram.messenger.web`). CI builds install as
   `org.telegram.messenger` by default, see [Package name](#package-name).
@@ -41,9 +41,9 @@ Needs bash, curl, jq and Java 21+ (a JDK, with javac, for `package_name`).
 
 ```bash
 ./patch.sh                                   # newest supported version
-apk_version=13.3.1 ./patch.sh                # a given version
-patches_tag=v1.20.0-dev1 ./patch.sh          # a dev release of the patches
-additional_args="-d 'Unlock Premium'" ./patch.sh
+apk_version=13.4.4 ./patch.sh                # a given version
+patches_tag=v0.0.28 ./patch.sh               # a given release of the patches
+additional_args="-d 'Hide Stories' -e 'Black and white launch logo'" ./patch.sh
 apk_filename=Telegram-13.3.1.apk ./patch.sh  # a local stock APK
 package_name=org.telegram.messenger ./patch.sh  # install as the Play Store package name
 ./patch.sh --list-versions                   # supported versions only
@@ -60,29 +60,34 @@ patch.sh stops when:
 
 ## Patches
 
-rahul9999xda/morphe-patches v1.19.0 supports Telegram 13.3.1. On by default (14):
-Anti-delete messages, Anti-disappearing media, Anti-screenshot notification, Bypass channel restrictions,
-Bypass content restrictions, Bypass integrity check, Disable auto-update, Download speed boost,
-Hide Stories read status, Hide typing indicator, Morphe Settings, Remove ads, Unlock Premium, Voice to music.
+[SysAdminDoc/HushTelegram](https://github.com/SysAdminDoc/HushTelegram) v0.0.28 has 81 patches
+and supports Telegram 13.4.4. The build uses the bundle's defaults: 77 patches are applied and 4
+are not. Its [patches-list.json](https://github.com/SysAdminDoc/HushTelegram/blob/main/patches-list.json)
+describes each patch.
 
-Off by default, and off in our builds: Disable channel switching (a no-op for now), Spoof app signature
-and Spoof install source (the Firebase fix below already makes the app see its original certificate).
+Most patches add a switch under Telegram **Settings › HushTelegram**, and most switches start
+**off**. These start on:
 
-The Build workflow turns on three patches that are off by default in the bundle (`TG_ENABLED` in
-[build.yml](.github/workflows/build.yml)):
+- Ads and clutter: Hide ads, Hide promotional banners, Hide sponsored proxy channel, Hide Premium,
+  gifts and Stars, Hide Stories, Hide recommendations, Hide popular apps, Quiet contacts nag,
+  Disable pull to next channel (the channel switch only)
+- Privacy: Disable analytics, Disable call debug upload, Open links externally
+- Updates: Disable update checks
+- Fixes: Repair Firebase push registration, Keep captions with their photos, Never send an
+  uncropped photo
+- Others: the proxy button on the sign-in screen, Keep-Alive running in front, reaction
+  notifications
 
-- **Disable telemetry and analytics** turns off Firebase Analytics and Crashlytics and Telegram's own
-  usage logging (not push notifications).
+Not applied unless asked for with `-e` (in **additional_args**):
 
-The other two make Firebase push notifications accept the re-signed app:
+- **Black and white launch logo**: a white logo on black at launch, with AMOLED black on.
+- **HushTelegram icon and name**: HushTelegram's own icon, with options `appName` and `iconStyle`.
+- **Use registered Maps API key**: option `apiKey`.
+- **Use registered Telegram API credentials**: options `apiId` and `apiHash`.
 
-- **Provide Original app certificate** reads Telegram's signing certificate from the stock APK.
-- **Fix Firebase after re-signing** makes the app, and Firebase in it, see that certificate as its own.
-  With a changed package name it works for the new name (see [Package name](#package-name)).
-
-Locally: `additional_args="-e 'Fix Firebase after re-signing' -e 'Provide Original app certificate' -e 'Disable telemetry and analytics'" ./patch.sh`.
-
-The patched app has a **Morphe Settings** screen in Telegram's settings.
+**Repair Firebase push registration** lets Firebase push notifications accept the re-signed app. When
+the app's package is `org.telegram.messenger` or `org.telegram.messenger.web`, Firebase is sent
+Telegram's own certificate instead of ours.
 
 ## Package name
 
@@ -96,17 +101,18 @@ It renames everything derived from the package name, as a build with that packag
 - the manifest's package name;
 - every manifest name under it: provider authorities, permissions and so on, e.g.
   `org.telegram.messenger.web.provider` → `org.telegram.messenger.provider`;
-- the same names in the code: Telegram has its provider names built in, and the signature spoof of
-  "Fix Firebase after re-signing" acts only on the package it was given. This runs after all other
-  patches, so code they add is renamed too.
+- the same names in the code: Telegram has its provider names built in, and so does HushTelegram's
+  Copy photo. This runs after all other patches, so code they add is renamed too.
 
 As `org.telegram.messenger` it installs next to the official telegram.org Telegram, but not next to
 the Play Store Telegram (same package): uninstall that first. A package name of its own (e.g.
-`org.telegram.messenger.morphe`) installs next to both.
+`org.telegram.messenger.morphe`) installs next to both. With such a name, Repair Firebase push
+registration does nothing (it only covers Telegram's own package names), so push notifications
+may not arrive.
 - Switching between package names is a new app on the phone: log in again.
 
 ## Notes
 
 - Push notifications use Google's Firebase, which may not accept an app re-signed with another key;
-  the Firebase patches above are meant to fix that. If notifications still don't arrive, turn on Telegram's **Settings › Notifications › Keep-Alive Service**
+  Repair Firebase push registration is meant to fix that. If notifications still don't arrive, turn on Telegram's **Settings › Notifications › Keep-Alive Service**
   (and **Background Connection**).

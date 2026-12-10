@@ -45,9 +45,8 @@ import java.util.logging.Logger;
  * <li>the code: string constants that are the old package or start with it and a dot.
  *     Telegram has its provider names built in ({@code "org.telegram.messenger.web" + ".provider"}),
  *     so they must change along with the manifest. Code added by other patches is included: e.g.
- *     the signature spoof of "Fix Firebase after re-signing" only acts on the package it was
- *     given, which must be the package the app is installed as. So the code is renamed when
- *     every other patch has run.</li>
+ *     HushTelegram's Copy photo builds a link to the app's own file provider. So the code is
+ *     renamed when every other patch has run.</li>
  * </ul>
  */
 @SuppressWarnings("unused")

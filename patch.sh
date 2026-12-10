@@ -19,14 +19,14 @@
 #                     v<version>. Default: SubhashBose/TelegramVersionReleases
 #   app_package       package of the app to patch. Default: org.telegram.messenger.web
 #   patches_repo      GitHub repo with the .mpp patches bundle, or a local .mpp file.
-#                     Default: rahul9999xda/morphe-patches
+#                     Default: SysAdminDoc/HushTelegram
 #   patches_tag       release tag of patches_repo to use (e.g. a dev release).
 #                     Default: latest release
 #   cli_tag           release tag of MorpheApp/morphe-desktop to use. Default: latest release
 #   force             1 = patch even if apk_version is not supported by the patches
 #                     (without apk_version: the newest release in apk_repo)
 #   output_apk        output file name. Default: morphe-telegram-<version>.apk
-#   additional_args   extra Morphe CLI "patch" arguments, e.g. "-d 'Unlock Premium'"
+#   additional_args   extra Morphe CLI "patch" arguments, e.g. "-d 'Hide Stories'"
 #   package_name      package name the patched app installs as, e.g. org.telegram.messenger,
 #                     set by the "Change package name" patch in custom-patches/ (needs a JDK
 #                     to build it). Default: unchanged (org.telegram.messenger.web)
@@ -80,7 +80,7 @@ morphe() { java -jar "$cli_file" "$@"; }
 setup() {
     : "${apk_repo:=SubhashBose/TelegramVersionReleases}"
     : "${app_package:=org.telegram.messenger.web}"
-    : "${patches_repo:=rahul9999xda/morphe-patches}"
+    : "${patches_repo:=SysAdminDoc/HushTelegram}"
     : "${force:=0}"
     : "${MORPHE_DATA_DIR:=$PWD/morphe-data}"
     export MORPHE_DATA_DIR
@@ -247,7 +247,7 @@ main() {
 
     : "${output_apk:=morphe-telegram-${apk_version}.apk}"
 
-    # additional_args is a shell-quoted string, e.g. "-d 'Unlock Premium' -e 'Some patch'"
+    # additional_args is a shell-quoted string, e.g. "-d 'Hide Stories' -e 'Some patch'"
     eval "extra_args=($additional_args)"
     check_patch_names
 
