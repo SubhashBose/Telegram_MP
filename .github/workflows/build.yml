@@ -23,6 +23,11 @@ on:
         description: 'Package name of the patched app (org.telegram.messenger.web = unchanged)'
         required: false
         default: 'org.telegram.messenger'
+      signature_spoof:
+        description: 'How to make Telegram accept the built-in API ID (fixes API_ID_PUBLISHED_FLOOD)'
+        type: choice
+        options: ['global', 'surgical', 'off']
+        default: global
       additional_args:
         description: "Extra Morphe arguments, e.g. -d 'Hide Stories' or -e 'AMOLED black'"
         required: false
@@ -104,9 +109,12 @@ jobs:
         env:
           MORPHE_KEYSTORE: ${{ secrets.MORPHE_KEYSTORE }}
         run: |
-          if [ -n "$MORPHE_KEYSTORE" ]; then
-            printf '%s' "$MORPHE_KEYSTORE" | base64 -d - > morphe.keystore
+          # every build must be signed with the same key, or it can't update earlier installs
+          if [ -z "$MORPHE_KEYSTORE" ]; then
+            echo "::error::MORPHE_KEYSTORE secret is not set: set it to the base64 of the signing keystore"
+            exit 1
           fi
+          printf '%s' "$MORPHE_KEYSTORE" | base64 -d - > morphe.keystore
       - name: Build Telegram
         id: build
         env:
@@ -114,6 +122,8 @@ jobs:
           patches_tag: ${{ inputs.patches_tag }}
           force: ${{ inputs.force && '1' || '0' }}
           PACKAGE_NAME: ${{ inputs.package_name || 'org.telegram.messenger' }}
+          # empty on the scheduled run; patch.sh then uses its own default (global)
+          signature_spoof: ${{ inputs.signature_spoof }}
           INPUT_ARGS: ${{ inputs.additional_args }}
           # the alias and password of the key in MORPHE_KEYSTORE (repository variable and
           # secret); the defaults are those of the revanced-creator keystore
@@ -125,19 +135,17 @@ jobs:
           additional_args="$INPUT_ARGS"
           # Morphe aborts if this keystore cannot be opened (wrong alias/password/format),
           # so a successful build with it means the apk is signed with it.
-          if [ -f morphe.keystore ]; then
-            echo "Signing with the keystore from the MORPHE_KEYSTORE secret"
-            additional_args="--keystore=morphe.keystore --keystore-entry-alias='$KEYSTORE_ALIAS' --keystore-entry-password='$KEYSTORE_PASSWORD' $additional_args"
-          else
-            echo "::warning::MORPHE_KEYSTORE secret is not set: the apk is signed with a new random key and cannot update earlier installs"
-          fi
+          echo "Signing with the keystore from the MORPHE_KEYSTORE secret"
+          additional_args="--keystore=morphe.keystore --keystore-entry-alias='$KEYSTORE_ALIAS' --keystore-entry-password='$KEYSTORE_PASSWORD' $additional_args"
           export additional_args
           bash patch.sh
       - name: Show signing certificate
         id: cert
         env:
-          # optional repository variable: the expected certificate SHA-256, fails the build on mismatch
-          EXPECTED_CERT_SHA256: ${{ vars.EXPECTED_CERT_SHA256 }}
+          # the certificate every build must be signed with (CN=ReVanced, the revanced-creator
+          # keystore); the build fails, before upload and release, if the APK has another one.
+          # To change keys, set the repository variable EXPECTED_CERT_SHA256 to the new SHA-256.
+          EXPECTED_CERT_SHA256: ${{ vars.EXPECTED_CERT_SHA256 || '27ee12e45d9d10dbc4c0ffa6546730f9ba0ecee9daf0e91c5e0d54720234d86f' }}
           APK: ${{ steps.build.outputs.output_apk }}
         run: |
           apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n1)apksigner"
@@ -156,11 +164,13 @@ jobs:
             echo "- Patches: SysAdminDoc/HushTelegram ${{ steps.build.outputs.patches_tag }}"
             echo "- Morphe CLI: ${{ steps.build.outputs.cli_tag }}"
             echo "- Signing certificate SHA-256: \`$sha\`"
+            echo "- Stock APK certificate SHA-256 (checked against Telegram's, signature spoof: ${{ steps.build.outputs.signature_spoof }}): \`${{ steps.build.outputs.stock_cert_sha256 }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
-          if [ -n "$expected" ] && [ "$sha" != "$expected" ]; then
+          if [ "$sha" != "$expected" ]; then
             echo "::error::$APK is signed with $sha, expected $expected"
             exit 1
           fi
+          echo "Signing certificate matches the expected one"
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:

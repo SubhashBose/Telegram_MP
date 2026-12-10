@@ -24,20 +24,23 @@ activity in the repo; turn the workflow back on in the Actions tab when that hap
 
 ### Signing
 
-The patched APK can only update an earlier install that was signed with the same key. Set:
+Every build is signed with the same key, so each APK installs as an update over the previous one.
 
 | Name | Kind | Value |
 |---|---|---|
-| `MORPHE_KEYSTORE` | secret | the keystore, base64: `base64 -i my.keystore \| pbcopy` |
+| `MORPHE_KEYSTORE` | secret, **required** | the keystore, base64: `base64 -i my.keystore \| pbcopy` |
 | `KEYSTORE_ALIAS` | variable, optional | key alias. Default `alias` (as the revanced-creator keystore) |
 | `KEYSTORE_PASSWORD` | secret, optional | key password. Default `ReVanced` (as the revanced-creator keystore) |
-| `EXPECTED_CERT_SHA256` | variable, optional | the certificate SHA-256; the build fails if the APK is signed with another key |
+| `EXPECTED_CERT_SHA256` | variable, optional | the certificate SHA-256 the APK must have. Default `27ee12e4…d86f`, the revanced-creator keystore (CN=ReVanced) |
 
-Without `MORPHE_KEYSTORE` the build works but signs with a new random key every time (it warns).
+The build fails without `MORPHE_KEYSTORE`, and it fails before upload and release if the APK's
+certificate is not `EXPECTED_CERT_SHA256`, so an APK signed with another key is never published.
+To move to another key, set `EXPECTED_CERT_SHA256` to its SHA-256 (it then can't update installs
+signed with the old key).
 
 ## Local use
 
-Needs bash, curl, jq and Java 21+ (a JDK, with javac, for `package_name` and `settings_defaults`).
+Needs bash, curl, jq, unzip and Java 21+ (a JDK, with javac, for `package_name` and `settings_defaults`).
 
 ```bash
 ./patch.sh                                   # newest supported version
@@ -46,18 +49,20 @@ patches_tag=v0.0.28 ./patch.sh               # a given release of the patches
 additional_args="-d 'Hide Stories' -e 'Black and white launch logo'" ./patch.sh
 apk_filename=Telegram-13.3.1.apk ./patch.sh  # a local stock APK
 package_name=org.telegram.messenger ./patch.sh  # install as the Play Store package name
+signature_spoof=surgical ./patch.sh          # lighter sign-in-only cert spoof (not the global hook)
 settings_defaults= ./patch.sh                # keep HushTelegram's setting defaults
 ./patch.sh --list-versions                   # supported versions only
 ```
 
 All settings are environment variables, documented at the top of [patch.sh](patch.sh):
 `apk_version`, `apk_filename`, `apk_repo`, `app_package`, `patches_repo`, `patches_tag`, `cli_tag`,
-`force`, `output_apk`, `additional_args`, `package_name`, `settings_defaults`, `GITHUB_TOKEN`,
-`MORPHE_DATA_DIR`.
+`force`, `output_apk`, `additional_args`, `package_name`, `settings_defaults`, `signature_spoof`,
+`signature_patches_repo`, `signature_patches_tag`, `signin_cert_sha256`, `GITHUB_TOKEN`, `MORPHE_DATA_DIR`.
 
 patch.sh stops when:
 - the version is not supported by the patches (`force=1` patches it anyway);
 - an `-e`/`-d` patch name in `additional_args` is not in the bundle (Morphe would ignore it);
+- the stock APK is not signed with Telegram's certificate (see [Signing certificate spoof](#signing-certificate-spoof));
 - the APK is another app, or no patch was applied;
 - a key in `settings-defaults.txt` is not a HushTelegram setting.
 
@@ -91,6 +96,41 @@ Not applied unless asked for with `-e` (in **additional_args**):
 **Repair Firebase push registration** lets Firebase push notifications accept the re-signed app. When
 the app's package is `org.telegram.messenger` or `org.telegram.messenger.web`, Firebase is sent
 Telegram's own certificate instead of ours.
+
+### Signing certificate spoof
+
+After Morphe re-signs the app, its signing certificate is no longer Telegram's. Telegram's server
+then refuses the built-in API ID and sign-in fails with `API_ID_PUBLISHED_FLOOD`. Two mechanisms
+can make Telegram see its original certificate, chosen with `signature_spoof`:
+
+- **`global`** (default) — rahul9999xda/morphe-patches' universal **Spoof app signature** hook.
+  It installs an `Application` hook that swaps the re-signed certificate back to the original for
+  **every** signature check in the app, not only sign-in (based on ApkSignatureKillerEx). The build
+  loads that bundle, enables only this one patch, and disables all of its app-specific patches
+  (Hush provides those). The hook is pinned to the installed package, after any rename. Does not
+  defeat Google Play Integrity / hardware attestation.
+- **`surgical`** — the **Spoof sign-in certificate** patch in [custom-patches/](custom-patches/).
+  It overwrites only the one fingerprint `ConnectionsManager` sends at sign-in, with the stock
+  certificate's SHA-256. Lighter (no extra bundle, no runtime hook), but covers only sign-in; if a
+  Telegram update sent the certificate from another place, it wouldn't be caught.
+- **`off`** — no spoof. Sign-in then needs your own API ID from my.telegram.org, which you can
+  enter on HushTelegram's error screen with no repatching (`spoof_signin_cert=0` also sets this).
+
+Choose it with the `signature_spoof` setting: locally `signature_spoof=surgical ./patch.sh`; in
+GitHub Actions, the **Build** workflow's manual run has a `signature_spoof` dropdown (global /
+surgical / off). The daily scheduled run always uses `global`.
+
+Every build reads the certificate of the stock APK it patches (with `keytool`) and stops if it is
+not Telegram's own (CN=Nikolay Kudashov, VK, SHA-256 `49C1522548…4DCC38E1`, the same for the
+telegram.org and Play builds), so a stock APK that isn't Telegram's is never patched. It shows the
+certificate and the spoof mode in the CI run summary.
+
+- `signature_patches_repo` / `signature_patches_tag` — the bundle the `global` hook comes from
+  (default `rahul9999xda/morphe-patches`, latest release).
+- `signin_cert_sha256=<hex>` (colons allowed) — in `surgical` mode, the certificate the stock APK
+  must have, e.g. if Telegram ever changes its signing key.
+- A spoof tells Telegram's server the build is the official app, which is against Telegram's API
+  terms; use it at your own risk.
 
 ### Setting defaults
 
@@ -137,6 +177,10 @@ may not arrive.
 
 ## Notes
 
+- Sign-in refused with `API_ID_PUBLISHED_FLOOD`: the signature spoof prevents this (see
+  [Signing certificate spoof](#signing-certificate-spoof)). If it still happens, Telegram has added
+  a check a signature spoof can't beat (e.g. Play Integrity); use your own API ID instead
+  (`signature_spoof=off`).
 - Push notifications use Google's Firebase, which may not accept an app re-signed with another key;
   Repair Firebase push registration is meant to fix that. If notifications still don't arrive, turn on Telegram's **Settings › Notifications › Keep-Alive Service**
   (and **Background Connection**).

@@ -34,6 +34,20 @@
 #                     applied by the "HushTelegram setting defaults" patch in custom-patches/
 #                     (needs a JDK). Default: settings-defaults.txt next to patch.sh;
 #                     set it to an empty string to keep Hush's defaults.
+#   signature_spoof   how the re-signed app makes Telegram see its original certificate, so the
+#                     server accepts the built-in API ID (no API_ID_PUBLISHED_FLOOD):
+#                       global   (default) rahul9999xda's universal "Spoof app signature" hook,
+#                                which spoofs the certificate for every check in the app. Its
+#                                app-specific patches are disabled (Hush provides those).
+#                       surgical custom "Spoof sign-in certificate" patch: only the fingerprint
+#                                ConnectionsManager sends at sign-in.
+#                       off      no spoof (sign in with your own my.telegram.org API ID).
+#                     spoof_signin_cert=0 is a legacy alias for off.
+#   signature_patches_repo / signature_patches_tag  the bundle the global hook comes from, or a
+#                     local .mpp. Default: rahul9999xda/morphe-patches, latest release.
+#   signin_cert_sha256 (surgical) the certificate SHA-256 the stock APK must be signed with (hex,
+#                     colons allowed). Every build reads the stock APK's certificate and stops if
+#                     it is not this one. Default: Telegram's own (CN=Nikolay Kudashov, VK).
 #   GITHUB_TOKEN      optional, avoids GitHub API rate limits
 #   MORPHE_DATA_DIR   Morphe data folder (keystore, temp files). Default: ./morphe-data
 #
@@ -81,10 +95,39 @@ release_asset() {
 
 morphe() { java -jar "$cli_file" "$@"; }
 
+# Telegram's signing certificate (telegram.org and Google Play builds)
+TELEGRAM_CERT_SHA256=49C1522548EBACD46CE322B6FD47F6092BB745D0F88082145CAF35E14DCC38E1
+
+hex_upper() { tr -d ': \t' | tr 'a-f' 'A-F'; }
+
+# The SHA-256 of the certificate a stock APK is signed with, uppercase hex without colons.
+# For a bundle (.apkm/.xapk/.apks), the certificate of its base APK.
+stock_cert_sha256() { # <apk file>
+    local apk=$1 tmp sha
+    tmp=$(mktemp -d)
+    case "$apk" in
+        *.apkm|*.xapk|*.apks)
+            unzip -p "$apk" base.apk > "$tmp/base.apk" 2>/dev/null && [ -s "$tmp/base.apk" ] ||
+                unzip -p "$apk" "$app_package.apk" > "$tmp/base.apk" 2>/dev/null
+            apk="$tmp/base.apk" ;;
+    esac
+    # keytool (in every JDK) reads a v1 (JAR) signature, which Telegram's APKs have
+    sha=$(keytool -printcert -jarfile "$apk" 2>/dev/null | sed -n 's/^[[:space:]]*SHA256: //p' | head -n1)
+    # apksigner, where there is one, also reads v2/v3-only signatures
+    if [ -z "$sha" ] && command -v apksigner >/dev/null; then
+        sha=$(apksigner verify --print-certs "$apk" 2>/dev/null |
+            sed -n 's/^.*[Ss]igner[^:]*:\{0,1\} certificate SHA-256 digest: //p' | head -n1)
+    fi
+    rm -rf "$tmp"
+    printf '%s' "$sha" | hex_upper
+}
+
 setup() {
     : "${apk_repo:=SubhashBose/TelegramVersionReleases}"
     : "${app_package:=org.telegram.messenger.web}"
     : "${patches_repo:=SysAdminDoc/HushTelegram}"
+    : "${signature_spoof:=global}"
+    : "${signature_patches_repo:=rahul9999xda/morphe-patches}"
     : "${force:=0}"
     : "${MORPHE_DATA_DIR:=$PWD/morphe-data}"
     export MORPHE_DATA_DIR
@@ -92,6 +135,8 @@ setup() {
     need curl
     need jq
     need java
+    need keytool
+    need unzip
     java_major=$(java -version 2>&1 | awk -F'"' '/version/ {split($2, v, "."); print (v[1] == 1 ? v[2] : v[1]); exit}')
     [ "${java_major:-0}" -ge 21 ] || die "java 21 or newer is required, found ${java_major:-none}, exiting!"
     out "${YELLOW}java version $java_major found${NC}"
@@ -117,6 +162,38 @@ setup() {
         [ -f "$patches_file" ] || download "$url" "$patches_file"
     fi
     out "${YELLOW}patches        : $patches_repo $patches_tag ($patches_file)${NC}"
+
+    ## signature-spoof bundle (rahul9999xda/morphe-patches): only its universal "Spoof app
+    ## signature" hook is used, so Telegram sees its original certificate for every check, not
+    ## just at sign-in. Its own (app-specific) patches are disabled; Hush provides those.
+    if [ "$signature_spoof" = global ]; then
+        if [ -f "$signature_patches_repo" ]; then
+            sig_file=$signature_patches_repo
+            sig_tag=local
+        else
+            local sname surl
+            read -r sig_tag sname surl < <(release_asset "$signature_patches_repo" "$signature_patches_tag" '\.mpp$') ||
+                die "getting signature patches release info from $signature_patches_repo failed, exiting!"
+            [ -n "$surl" ] || die "no .mpp file found in $signature_patches_repo ${signature_patches_tag:-latest}, exiting!"
+            sig_file="${signature_patches_repo//\//_}-${sig_tag}.mpp"
+            [ -f "$sig_file" ] || download "$surl" "$sig_file"
+        fi
+        out "${YELLOW}signature spoof: $signature_patches_repo $sig_tag ($sig_file)${NC}"
+    fi
+}
+
+# The app-specific patches (default-on) of the signature bundle, which must be disabled so only
+# its universal "Spoof app signature" is used. Prints one name per line.
+signature_app_patches() { # <repo> <tag>
+    local list
+    if [ -f "$1" ]; then
+        list=$(unzip -p "$1" patches-list.json 2>/dev/null)
+    else
+        list=$(curl -fsSL "https://raw.githubusercontent.com/$1/$2/patches-list.json" 2>/dev/null)
+    fi
+    [ -n "$list" ] || return 1
+    # "default" (rahul) or "use" (some bundles) marks on-by-default; compatiblePackages marks app-specific
+    printf '%s' "$list" | jq -r '.patches[] | select(((.default // .use) == true) and (.compatiblePackages != null)) | .name'
 }
 
 # supported_versions: "<version> <number of patches>" lines for $app_package, best first:
@@ -255,9 +332,44 @@ main() {
     eval "extra_args=($additional_args)"
     check_patch_names
 
-    ## custom patches bundle (custom-patches/): "Change package name", "HushTelegram setting defaults"
+    ## custom patches bundle (custom-patches/): "Change package name",
+    ## "HushTelegram setting defaults", and the surgical "Spoof sign-in certificate"
     script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
     custom_args=()
+    sig_args=()
+    install_package=${package_name:-$app_package}
+
+    # The stock APK must be signed with Telegram's key: checked on every build.
+    expected_cert=$(printf '%s' "${signin_cert_sha256:-$TELEGRAM_CERT_SHA256}" | hex_upper)
+    stock_cert=$(stock_cert_sha256 "$apk_filename")
+    [ -n "$stock_cert" ] || die "could not read the signing certificate of $apk_filename, exiting!"
+    out "${YELLOW}stock cert     : $stock_cert${NC}"
+    [ "$stock_cert" = "$expected_cert" ] ||
+        die "$apk_filename is signed with $stock_cert, not Telegram's $expected_cert (set signin_cert_sha256 if that is expected), exiting!"
+
+    # A re-signed app is refused the built-in API ID (API_ID_PUBLISHED_FLOOD). Make Telegram see
+    # its original certificate so the server accepts it. Legacy: spoof_signin_cert=0 -> off.
+    [ "${spoof_signin_cert:-1}" = 0 ] && signature_spoof=off
+    case "$signature_spoof" in
+        global)
+            # rahul's universal "Spoof app signature": swaps the re-signed certificate back to the
+            # original for EVERY in-app check, not just sign-in. Its app-specific patches are off.
+            local_disable=()
+            while IFS= read -r n; do [ -n "$n" ] && local_disable+=(-d "$n"); done \
+                < <(signature_app_patches "$signature_patches_repo" "$sig_tag") ||
+                die "could not read $signature_patches_repo's patch list to disable its app patches, exiting!"
+            [ "${#local_disable[@]}" -gt 0 ] ||
+                die "no app-specific patches found to disable in $signature_patches_repo (list format changed?), exiting!"
+            # -OpackageName pins the spoof to the installed package (after any rename)
+            sig_args=(--patches "$sig_file" -e "Spoof app signature" "-OpackageName=$install_package" "${local_disable[@]}")
+            ;;
+        surgical)
+            custom_args+=(-e "Spoof sign-in certificate" "-OcertificateSha256=$stock_cert")
+            ;;
+        off) ;;
+        *) die "signature_spoof must be global, surgical or off (got '$signature_spoof'), exiting!" ;;
+    esac
+
     if [ -n "$package_name" ]; then
         out "${YELLOW}package name   : $package_name${NC}"
         custom_args+=(-e "Change package name" "-OpackageName=$package_name")
@@ -288,6 +400,7 @@ main() {
         "${force_args[@]}" \
         "${extra_args[@]}" \
         "${custom_args[@]}" \
+        "${sig_args[@]}" \
         --out "$output_apk" \
         "$apk_filename" 2>&1 | tee "$patch_log"
 
@@ -308,7 +421,8 @@ main() {
     if [ -n "$GITHUB_OUTPUT" ]; then
         { echo "apk_version=$apk_version"; echo "output_apk=$output_apk"
           echo "patches_tag=$patches_tag"; echo "cli_tag=$cli_tag"
-          echo "package=${package_name:-$app_package}"; } >> "$GITHUB_OUTPUT"
+          echo "package=${package_name:-$app_package}"; echo "stock_cert_sha256=$stock_cert"
+          echo "signature_spoof=$signature_spoof"; } >> "$GITHUB_OUTPUT"
     fi
 }
 
