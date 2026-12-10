@@ -37,7 +37,7 @@ Without `MORPHE_KEYSTORE` the build works but signs with a new random key every 
 
 ## Local use
 
-Needs bash, curl, jq and Java 21+ (a JDK, with javac, for `package_name`).
+Needs bash, curl, jq and Java 21+ (a JDK, with javac, for `package_name` and `settings_defaults`).
 
 ```bash
 ./patch.sh                                   # newest supported version
@@ -46,17 +46,20 @@ patches_tag=v0.0.28 ./patch.sh               # a given release of the patches
 additional_args="-d 'Hide Stories' -e 'Black and white launch logo'" ./patch.sh
 apk_filename=Telegram-13.3.1.apk ./patch.sh  # a local stock APK
 package_name=org.telegram.messenger ./patch.sh  # install as the Play Store package name
+settings_defaults= ./patch.sh                # keep HushTelegram's setting defaults
 ./patch.sh --list-versions                   # supported versions only
 ```
 
 All settings are environment variables, documented at the top of [patch.sh](patch.sh):
 `apk_version`, `apk_filename`, `apk_repo`, `app_package`, `patches_repo`, `patches_tag`, `cli_tag`,
-`force`, `output_apk`, `additional_args`, `package_name`, `GITHUB_TOKEN`, `MORPHE_DATA_DIR`.
+`force`, `output_apk`, `additional_args`, `package_name`, `settings_defaults`, `GITHUB_TOKEN`,
+`MORPHE_DATA_DIR`.
 
 patch.sh stops when:
 - the version is not supported by the patches (`force=1` patches it anyway);
 - an `-e`/`-d` patch name in `additional_args` is not in the bundle (Morphe would ignore it);
-- the APK is another app, or no patch was applied.
+- the APK is another app, or no patch was applied;
+- a key in `settings-defaults.txt` is not a HushTelegram setting.
 
 ## Patches
 
@@ -66,7 +69,7 @@ are not. Its [patches-list.json](https://github.com/SysAdminDoc/HushTelegram/blo
 describes each patch.
 
 Most patches add a switch under Telegram **Settings › HushTelegram**, and most switches start
-**off**. These start on:
+**off**. These start on (before [Setting defaults](#setting-defaults)):
 
 - Ads and clutter: Hide ads, Hide promotional banners, Hide sponsored proxy channel, Hide Premium,
   gifts and Stars, Hide Stories, Hide recommendations, Hide popular apps, Quiet contacts nag,
@@ -88,6 +91,27 @@ Not applied unless asked for with `-e` (in **additional_args**):
 **Repair Firebase push registration** lets Firebase push notifications accept the re-signed app. When
 the app's package is `org.telegram.messenger` or `org.telegram.messenger.web`, Firebase is sent
 Telegram's own certificate instead of ours.
+
+### Setting defaults
+
+[settings-defaults.txt](settings-defaults.txt) changes which HushTelegram switches start on or off,
+through the "HushTelegram setting defaults" patch in [custom-patches/](custom-patches/). It
+lists one `<key>=<true|false>` per line, using the keys from Hush's `Settings.java` and
+`SettingsRoutes.java`. Currently:
+
+- Start off: Hide promotional banners, Hide Stories, and under Ways in: Long press on the chat list
+  title, Row in the side menu, Home screen shortcut. Row in Telegram's Settings stays on, so
+  Settings › HushTelegram is still there.
+- Start on: Ghost mode button, Read receipts button, Record button on calls, Save recordings as
+  Opus, Camera only on tap, Remove link tracking tags, Special contacts, Exact numbers, Message
+  times with seconds. The Read receipts button only shows while Ghost mode and its No read
+  receipts are on.
+
+Hush only stores a switch that differs from its
+default, so on an existing install the switches you never changed follow the new defaults, and
+the ones you changed keep your choice. The build fails if a key is not a HushTelegram setting,
+e.g. after Hush renames one. Set `settings_defaults` to an empty string to keep Hush's defaults
+(locally).
 
 ## Package name
 

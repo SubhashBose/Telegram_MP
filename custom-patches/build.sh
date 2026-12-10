@@ -20,7 +20,7 @@ javac -nowarn --release 17 -cp "$cli_jar" -d "$build/classes" $(find "$src" -nam
 
 cat >"$build/MANIFEST.MF" <<EOF
 Name: telegram-morphe custom patches
-Description: Patches of telegram-morphe, such as Change package name
+Description: Patches of telegram-morphe: Change package name, HushTelegram setting defaults
 Version: 1.0.0
 Author: telegram-morphe
 License: GNU General Public License v3.0

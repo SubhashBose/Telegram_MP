@@ -1,0 +1,25 @@
+# HushTelegram settings (Settings › HushTelegram) that start on or off differently from the
+# HushTelegram bundle's defaults, applied by the "HushTelegram setting defaults" patch in
+# custom-patches/. One <key>=<true|false> per line; "#" starts a comment.
+# The keys are those in HushTelegram's Settings.java and SettingsRoutes.java
+# (extensions/telegram/src/main/java/app/hushtelegram/extension/telegram/settings/).
+# Only a fresh install starts with these; a switch already changed in the app keeps its value.
+# The build fails if a key is not a HushTelegram setting (e.g. after Hush renamed it).
+
+# off
+hushtelegram_hide_promotional_banners=false  # Hide promotional banners
+hushtelegram_hide_stories=false              # Hide Stories
+hushtelegram_route_title_press=false         # Ways in › Long press on the chat list title
+hushtelegram_route_side_menu_row=false       # Ways in › Row in the side menu
+hushtelegram_route_shortcut=false            # Ways in › Home screen shortcut
+
+# on
+hushtelegram_ghost_button=true               # Ghost mode button
+hushtelegram_ghost_reads_button=true         # Read receipts button
+hushtelegram_record_call_button=true         # Record button on calls
+hushtelegram_record_calls_opus=true          # Save recordings as Opus
+hushtelegram_gallery_camera_on_tap=true      # Camera only on tap
+hushtelegram_strip_link_tracking=true        # Remove link tracking tags
+hushtelegram_special_contacts=true           # Special contacts
+hushtelegram_exact_numbers=true              # Exact numbers
+hushtelegram_message_seconds=true            # Message times with seconds

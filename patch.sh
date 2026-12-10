@@ -30,6 +30,10 @@
 #   package_name      package name the patched app installs as, e.g. org.telegram.messenger,
 #                     set by the "Change package name" patch in custom-patches/ (needs a JDK
 #                     to build it). Default: unchanged (org.telegram.messenger.web)
+#   settings_defaults file with the HushTelegram settings that start on or off differently,
+#                     applied by the "HushTelegram setting defaults" patch in custom-patches/
+#                     (needs a JDK). Default: settings-defaults.txt next to patch.sh;
+#                     set it to an empty string to keep Hush's defaults.
 #   GITHUB_TOKEN      optional, avoids GitHub API rate limits
 #   MORPHE_DATA_DIR   Morphe data folder (keystore, temp files). Default: ./morphe-data
 #
@@ -251,16 +255,29 @@ main() {
     eval "extra_args=($additional_args)"
     check_patch_names
 
-    ## custom patches bundle (custom-patches/): "Change package name"
+    ## custom patches bundle (custom-patches/): "Change package name", "HushTelegram setting defaults"
+    script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
     custom_args=()
     if [ -n "$package_name" ]; then
         out "${YELLOW}package name   : $package_name${NC}"
-        script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+        custom_args+=(-e "Change package name" "-OpackageName=$package_name")
+    fi
+    settings_defaults=${settings_defaults-$script_dir/settings-defaults.txt}
+    if [ -n "$settings_defaults" ]; then
+        [ -f "$settings_defaults" ] || die "settings_defaults file $settings_defaults not found, exiting!"
+        # key=true|false lines, without comments and blanks, joined with commas
+        defaults=$(sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' "$settings_defaults" | paste -sd, -)
+        if [ -n "$defaults" ]; then
+            out "${YELLOW}setting defaults: $settings_defaults${NC}"
+            custom_args+=(-e "HushTelegram setting defaults" "-Odefaults=$defaults")
+        fi
+    fi
+    if [ "${#custom_args[@]}" -gt 0 ]; then
         [ -x "$script_dir/custom-patches/build.sh" ] ||
-            die "custom-patches/build.sh not found next to patch.sh, needed for package_name, exiting!"
+            die "custom-patches/build.sh not found next to patch.sh, exiting!"
         "$script_dir/custom-patches/build.sh" "$cli_file" custom-patches.mpp >/dev/null ||
             die "building custom-patches failed, exiting!"
-        custom_args=(--patches custom-patches.mpp -e "Change package name" "-OpackageName=$package_name")
+        custom_args=(--patches custom-patches.mpp "${custom_args[@]}")
     fi
 
     out "${BLUE}patching started, it may take a while please be patient${NC}"
