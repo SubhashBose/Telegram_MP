@@ -12,6 +12,7 @@ hushtelegram_hide_stories=false              # Hide Stories
 hushtelegram_route_title_press=false         # Ways in › Long press on the chat list title
 hushtelegram_route_side_menu_row=false       # Ways in › Row in the side menu
 hushtelegram_route_shortcut=false            # Ways in › Home screen shortcut
+hushtelegram_keep_alive_running=false        # Notifications › Keep the Keep-Alive Service running (no ongoing notification)
 
 # on
 hushtelegram_ghost_button=true               # Ghost mode button
