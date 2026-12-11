@@ -1,5 +1,6 @@
 package app.telegrammorphe.patches;
 
+import app.morphe.patcher.extensions.InstructionExtensions;
 import app.morphe.patcher.patch.Option;
 import app.morphe.patcher.patch.OptionKt;
 import app.morphe.patcher.patch.Patch;
@@ -7,6 +8,15 @@ import app.morphe.patcher.patch.PatchDefinition;
 import app.morphe.patcher.patch.PatchFunctionsKt;
 import app.morphe.patcher.patch.PatchKt;
 import app.morphe.patcher.util.Document;
+import app.morphe.patcher.util.proxy.mutableTypes.MutableClass;
+import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod;
+import com.android.tools.smali.dexlib2.Opcode;
+import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction31i;
+import com.android.tools.smali.dexlib2.iface.ClassDef;
+import com.android.tools.smali.dexlib2.iface.Method;
+import com.android.tools.smali.dexlib2.iface.instruction.Instruction;
+import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction;
+import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction;
 import kotlin.Unit;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
@@ -15,7 +25,9 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.logging.Logger;
 
@@ -32,6 +44,9 @@ import java.util.logging.Logger;
  * </ul>
  * The application and Telegram's default launcher entry point at it. An alternate icon picked in
  * Telegram's settings keeps its own look.
+ * <p>
+ * Telegram also tints its notifications' small icon (and the call screen's account color) with its
+ * own blue, set in code; those become the bottom color too, or {@code notificationColor}.
  */
 @SuppressWarnings("unused")
 public final class LauncherIconPatch {
@@ -42,6 +57,13 @@ public final class LauncherIconPatch {
     private static final String ICON_REFERENCE = "@mipmap/" + ICON;
     private static final String DEFAULT_ICON = "org.telegram.messenger.DefaultIcon";
     private static final String COLOR = "#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?";
+
+    /**
+     * Telegram's blues as notification colors: 0xff11acfa for messages (NotificationsController's
+     * setColor, inlined into the builder), 0xff2ca5e0 for calls (VoIPService and friends). Neither
+     * is used for anything else in Telegram.
+     */
+    private static final int[] TELEGRAM_NOTIFICATION_COLORS = {0xff11acfa, 0xff2ca5e0};
 
     /** Telegram's plane (its themed icon, drawable/icon_plane), in a 90 x 90 box. */
     private static final String PLANE = "M30.3652 44.5699C38.1874 41.1615 43.4013 38.9115 46.0124 37.8254C53.4624 34.7226 55.0096 34.1838 56.0179 34.1671C56.2402 34.1643 56.7374 34.2171 57.0596 34.4782C57.329 34.7004 57.404 34.9976 57.4402 35.206C57.4763 35.4143 57.5207 35.8921 57.4846 36.2643C57.0818 40.5088 55.3346 50.8143 54.4457 55.5699C54.0707 57.581 53.329 58.256 52.6124 58.3227C51.054 58.4643 49.8707 57.2921 48.3624 56.3004C46.0013 54.7532 44.6679 53.7865 42.3763 52.2754C39.7263 50.5282 41.4429 49.5699 42.954 48.0004C43.3485 47.5893 50.2124 41.3393 50.3457 40.7726C50.3624 40.7004 50.3763 40.4365 50.2207 40.2977C50.0624 40.1588 49.8318 40.206 49.6652 40.2449C49.429 40.2977 45.6568 42.7921 38.3485 47.731C37.279 48.4671 36.3068 48.8254 35.4402 48.806C34.4818 48.7865 32.6374 48.2643 31.2679 47.8171C29.5874 47.2726 28.5013 46.9893 28.6179 46.0615C28.679 45.5782 29.2624 45.081 30.3652 44.5699Z";
@@ -58,8 +80,13 @@ public final class LauncherIconPatch {
                 Option<String> bottomColor = OptionKt.stringOption(patch, "bottomColor", "#6A3DE8", null,
                         "Bottom color", "The gradient's color at the bottom, #RRGGBB.",
                         true, (option, value) -> value != null && value.matches(COLOR));
+                Option<String> notificationColor = OptionKt.stringOption(patch, "notificationColor", null, null,
+                        "Notification color", "The tint of the notification icon, #RRGGBB. Default: the bottom color.",
+                        false, (option, value) -> value == null || value.isEmpty() || value.matches(COLOR));
                 patch.execute(() -> {
                     apply(topColor.getValue(), bottomColor.getValue());
+                    String tint = notificationColor.getValue();
+                    recolorNotifications(tint == null || tint.isEmpty() ? bottomColor.getValue() : tint);
                     return Unit.INSTANCE;
                 });
                 return Unit.INSTANCE;
@@ -107,6 +134,54 @@ public final class LauncherIconPatch {
             throw new IllegalStateException("Custom launcher icon: could not write the icon: " + e.getMessage());
         }
         LOG.info("Custom launcher icon: plane over " + top + " -> " + bottom);
+    }
+
+    /** Replaces Telegram's notification blues, wherever the code loads them, with [color]. */
+    private static void recolorNotifications(String color) {
+        String hex = color.substring(1);
+        int argb = (int) Long.parseLong(hex.length() == 6 ? "FF" + hex : hex, 16);
+
+        List<String> types = new ArrayList<>();
+        PatchFunctionsKt.classDefForEach((ClassDef classDef) -> {
+            for (Method method : classDef.getMethods()) {
+                if (method.getImplementation() == null) continue;
+                for (Instruction instruction : method.getImplementation().getInstructions()) {
+                    if (isTelegramBlue(instruction)) {
+                        types.add(classDef.getType());
+                        return Unit.INSTANCE;
+                    }
+                }
+            }
+            return Unit.INSTANCE;
+        });
+
+        int count = 0;
+        for (String type : types) {
+            MutableClass mutableClass = PatchFunctionsKt.mutableClassDefByOrNull(type);
+            if (mutableClass == null) continue;
+            for (MutableMethod method : mutableClass.getMethods()) {
+                if (method.getImplementation() == null) continue;
+                List<Instruction> instructions = new ArrayList<>();
+                method.getImplementation().getInstructions().forEach(instructions::add);
+                for (int i = 0; i < instructions.size(); i++) {
+                    if (!isTelegramBlue(instructions.get(i))) continue;
+                    int register = ((OneRegisterInstruction) instructions.get(i)).getRegisterA();
+                    InstructionExtensions.INSTANCE.replaceInstruction(method, i,
+                            new BuilderInstruction31i(Opcode.CONST, register, argb));
+                    count++;
+                }
+            }
+        }
+        if (count == 0) LOG.warning("Custom launcher icon: Telegram's notification blue wasn't found; notifications keep it.");
+        else LOG.info("Custom launcher icon: notification color " + color + " (" + count + " places in " + types.size() + " classes)");
+    }
+
+    private static boolean isTelegramBlue(Instruction instruction) {
+        Opcode opcode = instruction.getOpcode();
+        if (opcode != Opcode.CONST && opcode != Opcode.CONST_HIGH16) return false;
+        int value = ((NarrowLiteralInstruction) instruction).getNarrowLiteral();
+        for (int blue : TELEGRAM_NOTIFICATION_COLORS) if (value == blue) return true;
+        return false;
     }
 
     /** The adaptive icon's background: the gradient, top to bottom, over the whole square. */

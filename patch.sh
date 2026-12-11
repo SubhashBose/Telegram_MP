@@ -36,7 +36,8 @@
 #                     set it to an empty string to keep Hush's defaults.
 #   icon_colors       the home screen icon's gradient, "top,bottom" (#RRGGBB each), drawn behind
 #                     Telegram's white plane by the "Custom launcher icon" patch in custom-patches/
-#                     (needs a JDK). Default: #9B7BFF,#6A3DE8 (violet); set it to an empty
+#                     (needs a JDK); notifications are tinted with the bottom color instead of
+#                     Telegram's blue. Default: #9B7BFF,#6A3DE8 (violet); set it to an empty
 #                     string to keep Telegram's own icon.
 #   maps_api_key      your own Google Maps key (AIza...) for the location picker. Telegram's own
 #                     key only works for Telegram's certificate, so without this the map is blank.
