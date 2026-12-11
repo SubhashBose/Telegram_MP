@@ -34,6 +34,10 @@
 #                     applied by the "HushTelegram setting defaults" patch in custom-patches/
 #                     (needs a JDK). Default: settings-defaults.txt next to patch.sh;
 #                     set it to an empty string to keep Hush's defaults.
+#   icon_colors       the home screen icon's gradient, "top,bottom" (#RRGGBB each), drawn behind
+#                     Telegram's white plane by the "Custom launcher icon" patch in custom-patches/
+#                     (needs a JDK). Default: #9B7BFF,#6A3DE8 (violet); set it to an empty
+#                     string to keep Telegram's own icon.
 #   maps_api_key      your own Google Maps key (AIza...) for the location picker. Telegram's own
 #                     key only works for Telegram's certificate, so without this the map is blank.
 #                     Applies HushTelegram's "Use registered Maps API key". Default: none.
@@ -346,8 +350,8 @@ main() {
         extra_args+=(-e "Use registered Maps API key" "-OapiKey=$maps_api_key")
     fi
 
-    ## custom patches bundle (custom-patches/): "Change package name",
-    ## "HushTelegram setting defaults", and the surgical "Spoof sign-in certificate"
+    ## custom patches bundle (custom-patches/): "Change package name", "HushTelegram setting
+    ## defaults", "Custom launcher icon" and the surgical "Spoof sign-in certificate"
     script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
     custom_args=()
     sig_args=()
@@ -403,6 +407,13 @@ main() {
             out "${YELLOW}setting defaults: $settings_defaults${NC}"
             custom_args+=(-e "HushTelegram setting defaults" "-Odefaults=$defaults")
         fi
+    fi
+    icon_colors=${icon_colors-#9B7BFF,#6A3DE8}
+    if [ -n "$icon_colors" ]; then
+        [[ "$icon_colors" =~ ^(#[0-9A-Fa-f]{6}),(#[0-9A-Fa-f]{6})$ ]] ||
+            die "icon_colors must be two colors, top and bottom: #RRGGBB,#RRGGBB (got '$icon_colors'), exiting!"
+        out "${YELLOW}launcher icon  : ${BASH_REMATCH[1]} -> ${BASH_REMATCH[2]}${NC}"
+        custom_args+=(-e "Custom launcher icon" "-OtopColor=${BASH_REMATCH[1]}" "-ObottomColor=${BASH_REMATCH[2]}")
     fi
     if [ "${#custom_args[@]}" -gt 0 ]; then
         [ -x "$script_dir/custom-patches/build.sh" ] ||

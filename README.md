@@ -51,12 +51,14 @@ apk_filename=Telegram-13.3.1.apk ./patch.sh  # a local stock APK
 package_name=org.telegram.messenger ./patch.sh  # install as the Play Store package name
 signature_spoof=surgical ./patch.sh          # sign-in-only cert spoof (no global hook)
 settings_defaults= ./patch.sh                # keep HushTelegram's setting defaults
+icon_colors='#34E0A1,#0FA37F' ./patch.sh     # an emerald icon instead of violet
+icon_colors= ./patch.sh                      # keep Telegram's own icon
 ./patch.sh --list-versions                   # supported versions only
 ```
 
 All settings are environment variables, documented at the top of [patch.sh](patch.sh):
 `apk_version`, `apk_filename`, `apk_repo`, `app_package`, `patches_repo`, `patches_tag`, `cli_tag`,
-`force`, `output_apk`, `additional_args`, `package_name`, `settings_defaults`, `signature_spoof`,
+`force`, `output_apk`, `additional_args`, `package_name`, `settings_defaults`, `icon_colors`, `signature_spoof`,
 `signature_patches_repo`, `signature_patches_tag`, `signin_cert_sha256`, `maps_api_key`, `GITHUB_TOKEN`,
 `MORPHE_DATA_DIR`.
 
@@ -180,6 +182,20 @@ outside the app. The fix is a Maps key of your own, which the build puts in with
 Without the secret the build still works, with a notice that the map will be blank. A key that
 isn't 39 characters (`AIza...`) stops the build. The key ends up inside the APK, as every Android
 Maps key does; the package and SHA-1 restriction is what keeps others from using it.
+
+## Launcher icon
+
+So the patched app is easy to tell from the official one on the home screen, the "Custom launcher
+icon" patch in [custom-patches/](custom-patches/) gives it Telegram's white paper plane over a
+violet gradient (`#9B7BFF` at the top to `#6A3DE8` at the bottom). It is drawn in XML, with no
+pictures, so it is sharp at every size:
+
+- Android 8 and up: an adaptive icon, cut to whatever shape the launcher uses;
+- Android 13 and up: a themed icon (the plane alone) when themed icons are on;
+- older Android: a round badge.
+
+Other colors: `icon_colors=top,bottom`, e.g. `icon_colors='#34E0A1,#0FA37F'`. `icon_colors=` (empty)
+keeps Telegram's icon. An alternate icon picked in Telegram's settings keeps its own look.
 
 ## Package name
 
