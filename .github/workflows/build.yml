@@ -26,8 +26,8 @@ on:
       signature_spoof:
         description: 'How to make Telegram accept the built-in API ID (fixes API_ID_PUBLISHED_FLOOD)'
         type: choice
-        options: ['global', 'surgical', 'off']
-        default: global
+        options: ['both', 'global', 'surgical', 'off']
+        default: both
       additional_args:
         description: "Extra Morphe arguments, e.g. -d 'Hide Stories' or -e 'AMOLED black'"
         required: false
@@ -125,6 +125,8 @@ jobs:
           # empty on the scheduled run; patch.sh then uses its own default (global)
           signature_spoof: ${{ inputs.signature_spoof }}
           INPUT_ARGS: ${{ inputs.additional_args }}
+          # optional secret: your own Google Maps key for the location picker (blank map without it)
+          maps_api_key: ${{ secrets.MAPS_API_KEY }}
           # the alias and password of the key in MORPHE_KEYSTORE (repository variable and
           # secret); the defaults are those of the revanced-creator keystore
           KEYSTORE_ALIAS: ${{ vars.KEYSTORE_ALIAS || 'alias' }}
@@ -132,6 +134,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           [ "$PACKAGE_NAME" = org.telegram.messenger.web ] || export package_name="$PACKAGE_NAME"
+          [ -n "$maps_api_key" ] ||
+            echo "::notice::MAPS_API_KEY secret is not set: the location picker's map will be blank (Telegram's own Maps key only works with Telegram's certificate)"
           additional_args="$INPUT_ARGS"
           # Morphe aborts if this keystore cannot be opened (wrong alias/password/format),
           # so a successful build with it means the apk is signed with it.

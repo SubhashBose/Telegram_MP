@@ -49,7 +49,7 @@ patches_tag=v0.0.28 ./patch.sh               # a given release of the patches
 additional_args="-d 'Hide Stories' -e 'Black and white launch logo'" ./patch.sh
 apk_filename=Telegram-13.3.1.apk ./patch.sh  # a local stock APK
 package_name=org.telegram.messenger ./patch.sh  # install as the Play Store package name
-signature_spoof=surgical ./patch.sh          # lighter sign-in-only cert spoof (not the global hook)
+signature_spoof=surgical ./patch.sh          # sign-in-only cert spoof (no global hook)
 settings_defaults= ./patch.sh                # keep HushTelegram's setting defaults
 ./patch.sh --list-versions                   # supported versions only
 ```
@@ -57,7 +57,8 @@ settings_defaults= ./patch.sh                # keep HushTelegram's setting defau
 All settings are environment variables, documented at the top of [patch.sh](patch.sh):
 `apk_version`, `apk_filename`, `apk_repo`, `app_package`, `patches_repo`, `patches_tag`, `cli_tag`,
 `force`, `output_apk`, `additional_args`, `package_name`, `settings_defaults`, `signature_spoof`,
-`signature_patches_repo`, `signature_patches_tag`, `signin_cert_sha256`, `GITHUB_TOKEN`, `MORPHE_DATA_DIR`.
+`signature_patches_repo`, `signature_patches_tag`, `signin_cert_sha256`, `maps_api_key`, `GITHUB_TOKEN`,
+`MORPHE_DATA_DIR`.
 
 patch.sh stops when:
 - the version is not supported by the patches (`force=1` patches it anyway);
@@ -103,7 +104,12 @@ After Morphe re-signs the app, its signing certificate is no longer Telegram's. 
 then refuses the built-in API ID and sign-in fails with `API_ID_PUBLISHED_FLOOD`. Two mechanisms
 can make Telegram see its original certificate, chosen with `signature_spoof`:
 
-- **`global`** (default) — rahul9999xda/morphe-patches' universal **Spoof app signature** hook.
+- **`both`** (default) — `global` and `surgical` together. The hook covers every certificate
+  check in the app, and the sign-in fingerprint is also written in place, so sign-in works even
+  if the hook were installed after `ConnectionsManager` reads the certificate. Both give the same
+  fingerprint, so they don't conflict. If a Telegram update breaks the surgical patch's anchor,
+  the build stops; use `global` until it is fixed.
+- **`global`** — rahul9999xda/morphe-patches' universal **Spoof app signature** hook.
   It installs an `Application` hook that swaps the re-signed certificate back to the original for
   **every** signature check in the app, not only sign-in (based on ApkSignatureKillerEx). The build
   loads that bundle, enables only this one patch, and disables all of its app-specific patches
@@ -117,8 +123,8 @@ can make Telegram see its original certificate, chosen with `signature_spoof`:
   enter on HushTelegram's error screen with no repatching (`spoof_signin_cert=0` also sets this).
 
 Choose it with the `signature_spoof` setting: locally `signature_spoof=surgical ./patch.sh`; in
-GitHub Actions, the **Build** workflow's manual run has a `signature_spoof` dropdown (global /
-surgical / off). The daily scheduled run always uses `global`.
+GitHub Actions, the **Build** workflow's manual run has a `signature_spoof` dropdown (both /
+global / surgical / off). The daily scheduled run always uses `both`.
 
 Every build reads the certificate of the stock APK it patches (with `keytool`) and stops if it is
 not Telegram's own (CN=Nikolay Kudashov, VK, SHA-256 `49C1522548…4DCC38E1`, the same for the
@@ -127,7 +133,7 @@ certificate and the spoof mode in the CI run summary.
 
 - `signature_patches_repo` / `signature_patches_tag` — the bundle the `global` hook comes from
   (default `rahul9999xda/morphe-patches`, latest release).
-- `signin_cert_sha256=<hex>` (colons allowed) — in `surgical` mode, the certificate the stock APK
+- `signin_cert_sha256=<hex>` (colons allowed) — the certificate the stock APK
   must have, e.g. if Telegram ever changes its signing key.
 - A spoof tells Telegram's server the build is the official app, which is against Telegram's API
   terms; use it at your own risk.
@@ -152,6 +158,28 @@ default, so on an existing install the switches you never changed follow the new
 the ones you changed keep your choice. The build fails if a key is not a HushTelegram setting,
 e.g. after Hush renames one. Set `settings_defaults` to an empty string to keep Hush's defaults
 (locally).
+
+## Maps (location sharing)
+
+Telegram's location picker shows Google Maps with Telegram's own Maps key. Google accepts that key
+only for Telegram's package signed with Telegram's certificate, so in this re-signed build the map
+is **blank**. The signature spoof doesn't help here: Google Play services checks the certificate
+outside the app. The fix is a Maps key of your own, which the build puts in with HushTelegram's
+**Use registered Maps API key** patch.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project and enable
+   **Maps SDK for Android**. Google requires a billing account on the project; check Google's
+   current pricing for the Maps SDK.
+2. Under **APIs & Services › Credentials**, create an **API key** and restrict it:
+   - Application restriction: **Android apps**, add package `org.telegram.messenger` (the CI
+     default package name; add any other package name you build) with SHA-1
+     `27:F8:FD:D9:B9:AE:B9:CC:9B:5E:95:BB:33:B5:2C:C2:16:B0:8B:A2` (the CN=ReVanced key the builds are signed with).
+   - API restriction: **Maps SDK for Android** only.
+3. Add the key as the repository secret **`MAPS_API_KEY`**. Locally: `maps_api_key=AIza... ./patch.sh`.
+
+Without the secret the build still works, with a notice that the map will be blank. A key that
+isn't 39 characters (`AIza...`) stops the build. The key ends up inside the APK, as every Android
+Maps key does; the package and SHA-1 restriction is what keeps others from using it.
 
 ## Package name
 

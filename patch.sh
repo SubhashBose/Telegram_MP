@@ -34,9 +34,15 @@
 #                     applied by the "HushTelegram setting defaults" patch in custom-patches/
 #                     (needs a JDK). Default: settings-defaults.txt next to patch.sh;
 #                     set it to an empty string to keep Hush's defaults.
+#   maps_api_key      your own Google Maps key (AIza...) for the location picker. Telegram's own
+#                     key only works for Telegram's certificate, so without this the map is blank.
+#                     Applies HushTelegram's "Use registered Maps API key". Default: none.
 #   signature_spoof   how the re-signed app makes Telegram see its original certificate, so the
 #                     server accepts the built-in API ID (no API_ID_PUBLISHED_FLOOD):
-#                       global   (default) rahul9999xda's universal "Spoof app signature" hook,
+#                       both     (default) global and surgical together: the hook for every check,
+#                                and the sign-in fingerprint written in place in case the hook
+#                                comes too late for it.
+#                       global   rahul9999xda's universal "Spoof app signature" hook,
 #                                which spoofs the certificate for every check in the app. Its
 #                                app-specific patches are disabled (Hush provides those).
 #                       surgical custom "Spoof sign-in certificate" patch: only the fingerprint
@@ -45,7 +51,7 @@
 #                     spoof_signin_cert=0 is a legacy alias for off.
 #   signature_patches_repo / signature_patches_tag  the bundle the global hook comes from, or a
 #                     local .mpp. Default: rahul9999xda/morphe-patches, latest release.
-#   signin_cert_sha256 (surgical) the certificate SHA-256 the stock APK must be signed with (hex,
+#   signin_cert_sha256 the certificate SHA-256 the stock APK must be signed with (hex,
 #                     colons allowed). Every build reads the stock APK's certificate and stops if
 #                     it is not this one. Default: Telegram's own (CN=Nikolay Kudashov, VK).
 #   GITHUB_TOKEN      optional, avoids GitHub API rate limits
@@ -126,7 +132,7 @@ setup() {
     : "${apk_repo:=SubhashBose/TelegramVersionReleases}"
     : "${app_package:=org.telegram.messenger.web}"
     : "${patches_repo:=SysAdminDoc/HushTelegram}"
-    : "${signature_spoof:=global}"
+    : "${signature_spoof:=both}"
     : "${signature_patches_repo:=rahul9999xda/morphe-patches}"
     : "${force:=0}"
     : "${MORPHE_DATA_DIR:=$PWD/morphe-data}"
@@ -166,7 +172,7 @@ setup() {
     ## signature-spoof bundle (rahul9999xda/morphe-patches): only its universal "Spoof app
     ## signature" hook is used, so Telegram sees its original certificate for every check, not
     ## just at sign-in. Its own (app-specific) patches are disabled; Hush provides those.
-    if [ "$signature_spoof" = global ]; then
+    if [ "$signature_spoof" = global ] || [ "$signature_spoof" = both ]; then
         if [ -f "$signature_patches_repo" ]; then
             sig_file=$signature_patches_repo
             sig_tag=local
@@ -332,6 +338,14 @@ main() {
     eval "extra_args=($additional_args)"
     check_patch_names
 
+    # Google Maps only accepts Telegram's key for Telegram's own certificate; a re-signed app needs
+    # a key of its own, restricted to the installed package and this build's signing SHA-1.
+    if [ -n "$maps_api_key" ]; then
+        [[ "$maps_api_key" =~ ^AIza[0-9A-Za-z_-]{35}$ ]] || die "maps_api_key is not a 39-character Google API key (AIza...), exiting!"
+        out "${YELLOW}maps api key   : your own (AIza...${maps_api_key: -4})${NC}"
+        extra_args+=(-e "Use registered Maps API key" "-OapiKey=$maps_api_key")
+    fi
+
     ## custom patches bundle (custom-patches/): "Change package name",
     ## "HushTelegram setting defaults", and the surgical "Spoof sign-in certificate"
     script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -351,7 +365,11 @@ main() {
     # its original certificate so the server accepts it. Legacy: spoof_signin_cert=0 -> off.
     [ "${spoof_signin_cert:-1}" = 0 ] && signature_spoof=off
     case "$signature_spoof" in
-        global)
+        both|global|surgical|off) ;;
+        *) die "signature_spoof must be both, global, surgical or off (got '$signature_spoof'), exiting!" ;;
+    esac
+    case "$signature_spoof" in
+        both|global)
             # rahul's universal "Spoof app signature": swaps the re-signed certificate back to the
             # original for EVERY in-app check, not just sign-in. Its app-specific patches are off.
             local_disable=()
@@ -363,11 +381,13 @@ main() {
             # -OpackageName pins the spoof to the installed package (after any rename)
             sig_args=(--patches "$sig_file" -e "Spoof app signature" "-OpackageName=$install_package" "${local_disable[@]}")
             ;;
-        surgical)
+    esac
+    case "$signature_spoof" in
+        both|surgical)
+            # the sign-in fingerprint itself, written in place: works even if the global hook were
+            # installed after ConnectionsManager reads the certificate
             custom_args+=(-e "Spoof sign-in certificate" "-OcertificateSha256=$stock_cert")
             ;;
-        off) ;;
-        *) die "signature_spoof must be global, surgical or off (got '$signature_spoof'), exiting!" ;;
     esac
 
     if [ -n "$package_name" ]; then
