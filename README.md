@@ -194,9 +194,10 @@ pictures, so it is sharp at every size:
 - Android 13 and up: a themed icon (the plane alone) when themed icons are on;
 - older Android: a round badge.
 
-Notifications match: Telegram tints the small notification icon with its own blue in code (messages
-and calls), and the patch changes that tint to the bottom color (option `notificationColor` for
-another one).
+Notifications keep Telegram's blue tint, which Android also uses for the letter avatars of contacts
+without a photo. The badge on a notification is the launcher icon on newer Android; if it still shows
+the old icon after an update, restart the phone (Android caches it). The patch's `notificationColor`
+option changes the tint if wanted.
 
 Other colors: `icon_colors=top,bottom`, e.g. `icon_colors='#34E0A1,#0FA37F'`. `icon_colors=` (empty)
 keeps Telegram's icon. An alternate icon picked in Telegram's settings keeps its own look.

@@ -45,8 +45,9 @@ import java.util.logging.Logger;
  * The application and Telegram's default launcher entry point at it. An alternate icon picked in
  * Telegram's settings keeps its own look.
  * <p>
- * Telegram also tints its notifications' small icon (and the call screen's account color) with its
- * own blue, set in code; those become the bottom color too, or {@code notificationColor}.
+ * Telegram tints its notifications with its own blue, set in code. That tint is left alone unless
+ * {@code notificationColor} is set: Android also fills the letter avatars of contacts without a photo
+ * with it, and on newer Android the badge on a notification is the launcher icon anyway.
  */
 @SuppressWarnings("unused")
 public final class LauncherIconPatch {
@@ -81,12 +82,12 @@ public final class LauncherIconPatch {
                         "Bottom color", "The gradient's color at the bottom, #RRGGBB.",
                         true, (option, value) -> value != null && value.matches(COLOR));
                 Option<String> notificationColor = OptionKt.stringOption(patch, "notificationColor", null, null,
-                        "Notification color", "The tint of the notification icon, #RRGGBB. Default: the bottom color.",
+                        "Notification color", "The tint of notifications (also the letter avatars of contacts without a photo), #RRGGBB. Default: Telegram's blue.",
                         false, (option, value) -> value == null || value.isEmpty() || value.matches(COLOR));
                 patch.execute(() -> {
                     apply(topColor.getValue(), bottomColor.getValue());
                     String tint = notificationColor.getValue();
-                    recolorNotifications(tint == null || tint.isEmpty() ? bottomColor.getValue() : tint);
+                    if (tint != null && !tint.isEmpty()) recolorNotifications(tint);
                     return Unit.INSTANCE;
                 });
                 return Unit.INSTANCE;
